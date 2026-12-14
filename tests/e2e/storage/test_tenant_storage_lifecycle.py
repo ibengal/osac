@@ -9,68 +9,53 @@ reachable (real VAST or mock VMS server).
 
 from __future__ import annotations
 
-import logging
+import re
+import subprocess
 from uuid import uuid4
 
+from tests.e2e.core.grpc_client import PRIVATE_API, GRPCClient
 from tests.e2e.core.helpers import wait_for_tenant_condition, wait_for_tenant_cr, wait_for_tenant_deletion
 from tests.e2e.core.k8s_client import K8sClient
-from tests.e2e.core.runner import poll_until
+from tests.e2e.core.runner import poll_until, run
 from tests.e2e.core.wait_kinds import WaitResourceKind
-from tests.e2e.storage.conftest import NAMESPACE_MANIFEST, TENANT_MANIFEST
-
-logger = logging.getLogger(__name__)
 
 
-def test_tenant_storage_lifecycle(k8s_hub_client: K8sClient, storage_config_namespace: str) -> None:
+def test_tenant_storage_lifecycle(
+    k8s_hub_client: K8sClient, private_grpc: GRPCClient, storage_config_namespace: str
+) -> None:
     """Verify the full tenant storage onboarding and teardown lifecycle.
 
-    Creates a Tenant, waits for storage provisioning stages (StorageBackendReady
+    Creates a Tenant through the API, waits for storage stages (StorageBackendReady
     and ClusterStorageReady), validates storage classes and hub secrets, then
     verifies ordered teardown including tenant secret cleanup.
     """
     tenant_name: str = f"test-storage-{uuid4().hex[:8]}"
-    namespace: str = k8s_hub_client.namespace
-
-    k8s_hub_client.apply(manifest=NAMESPACE_MANIFEST.format(name=tenant_name))
-    k8s_hub_client.apply(manifest=TENANT_MANIFEST.format(name=tenant_name, namespace=namespace))
+    tenant_id = ""
 
     try:
+        private_grpc.ensure_tenant(name=tenant_name)
+        tenant_id = private_grpc.find_tenant_id(name=tenant_name)
+        assert tenant_id, f"API-created tenant {tenant_name} has no ID"
         _verify_provisioning(
             k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
         )
     finally:
-        # Each teardown step is wrapped individually so that a failure in one
-        # step does not prevent subsequent cleanup from running.  Assertion
-        # errors from verification are collected and re-raised after all
-        # cleanup completes so they can fail the test.
-        teardown_assertion_error: AssertionError | None = None
-
-        try:
-            _trigger_teardown(k8s=k8s_hub_client, tenant_name=tenant_name)
-        except Exception:
-            logger.warning("Tenant teardown trigger failed for %s", tenant_name, exc_info=True)
-
-        try:
+        # Resolve again if Create succeeded remotely but its response was lost.
+        tenant_id = tenant_id or private_grpc.find_tenant_id(name=tenant_name)
+        if tenant_id:
+            private_grpc.call(service=f"{PRIVATE_API}.Tenants/Delete", data={"id": tenant_id})
             _verify_teardown(
-                k8s=k8s_hub_client, tenant_name=tenant_name, storage_config_namespace=storage_config_namespace
+                k8s=k8s_hub_client,
+                grpc=private_grpc,
+                tenant_name=tenant_name,
+                tenant_id=tenant_id,
+                storage_config_namespace=storage_config_namespace,
             )
-        except AssertionError as exc:
-            teardown_assertion_error = exc
-        except Exception:
-            logger.warning("Tenant teardown verification failed for %s", tenant_name, exc_info=True)
-
-        try:
-            k8s_hub_client.delete(resource="namespace", name=tenant_name, wait=False)
-        except Exception:
-            logger.warning("Namespace cleanup failed for %s", tenant_name, exc_info=True)
-
-        if teardown_assertion_error is not None:
-            raise teardown_assertion_error
 
 
 def _verify_provisioning(*, k8s: K8sClient, tenant_name: str, storage_config_namespace: str) -> None:
     """Verify storage provisioning stages: finalizer, backend ready, and storage classes."""
-    # --- Tenant CR exists (we created it directly) ---
+    # --- Fulfillment projected the API-created Tenant into Kubernetes ---
     wait_for_tenant_cr(k8s=k8s, name=tenant_name)
 
     # --- Storage finalizer set (requires Phase=Ready first, then storage controller reconcile) ---
@@ -95,6 +80,9 @@ def _verify_provisioning(*, k8s: K8sClient, tenant_name: str, storage_config_nam
     # --- Stage 2: ClusterStorageReady ---
     wait_for_tenant_condition(k8s=k8s, name=tenant_name, condition_type="ClusterStorageReady")
 
+    namespace = k8s.get_json(resource="namespace", name=tenant_name)
+    assert namespace.get("status", {}).get("phase") == "Active", f"Tenant namespace {tenant_name} is not Active"
+
     # --- status.storageClasses populated with name + tier ---
     resolved_scs: list[dict[str, str]] = k8s.get_tenant_storage_classes(name=tenant_name)
     assert len(resolved_scs) >= 1, f"Expected status.storageClasses populated, got {resolved_scs}"
@@ -117,21 +105,48 @@ def _verify_provisioning(*, k8s: K8sClient, tenant_name: str, storage_config_nam
         )
 
 
-def _trigger_teardown(*, k8s: K8sClient, tenant_name: str) -> None:
-    """Initiate tenant deletion to trigger storage teardown."""
-    k8s.delete(resource="tenant", name=tenant_name, wait=False)
-
-
-def _verify_teardown(*, k8s: K8sClient, tenant_name: str, storage_config_namespace: str) -> None:
-    """Verify tenant deletion and confirm tenant-scoped secrets are cleaned up."""
+def _verify_teardown(
+    *, k8s: K8sClient, grpc: GRPCClient, tenant_name: str, tenant_id: str, storage_config_namespace: str
+) -> None:
+    """Verify automatic cleanup after API deletion, without forcing reconciliation."""
     # --- Tenant CR fully deleted (storage finalizer released = all cleanup done) ---
     wait_for_tenant_deletion(k8s=k8s, name=tenant_name)
 
-    # Finalizer removal confirms deprovision jobs succeeded (SCs + Secrets cleaned up by AAP).
-
-    # --- Verify tenant-scoped secrets removed from storage config namespace ---
-    remaining_secrets: int = k8s.count_secrets_by_tenant(tenant_name=tenant_name, namespace=storage_config_namespace)
-    assert remaining_secrets == 0, (
-        f"Expected tenant-scoped secrets removed after teardown, "
-        f"but found {remaining_secrets} in {storage_config_namespace}"
+    # Use checked reads: a failed query must not count as successful cleanup.
+    label = f"osac.openshift.io/tenant={tenant_name}"
+    remaining_secrets = run(
+        *k8s.base_args(), "get", "secret", "-n", storage_config_namespace, "-l", label, "-o", "name"
     )
+    assert not remaining_secrets, f"Tenant {tenant_name} still has Secrets in {storage_config_namespace}"
+    remaining_scs = run(*k8s.base_args(), "get", "storageclass", "-l", label, "-o", "name")
+    assert not remaining_scs, f"Tenant {tenant_name} still has StorageClasses"
+
+    poll_until(
+        fn=lambda: k8s.is_absent(resource="namespace", name=tenant_name),
+        until=lambda absent: absent,
+        retries=120,
+        delay=5,
+        description=f"Tenant namespace {tenant_name} deletion",
+        resource_kind=WaitResourceKind.NAMESPACE,
+        resource_id=tenant_name,
+    )
+    poll_until(
+        fn=lambda: _tenant_api_absent(grpc=grpc, tenant_id=tenant_id),
+        until=lambda absent: absent,
+        retries=120,
+        delay=5,
+        description=f"API Tenant {tenant_id} deletion",
+        resource_kind=WaitResourceKind.TENANT,
+        resource_id=tenant_id,
+    )
+
+
+def _tenant_api_absent(*, grpc: GRPCClient, tenant_id: str) -> bool:
+    """Only an explicit Get/NotFound proves the API tenant is gone."""
+    try:
+        grpc.call(service=f"{PRIVATE_API}.Tenants/Get", data={"id": tenant_id})
+    except subprocess.CalledProcessError as exc:
+        if re.search(r"Code:\s*NotFound\b", (exc.stdout or "") + (exc.stderr or "")):
+            return True
+        raise
+    return False
