@@ -14,6 +14,7 @@ const SshPublicKeySecretField = ({
   name,
   project,
   isDisabled = false,
+  isRequired,
   placeholder,
 }: SshPublicKeySecretFieldProps) => {
   const { t } = useTranslation();
@@ -30,6 +31,7 @@ const SshPublicKeySecretField = ({
       name={name}
       fieldId={name.replace(/\./g, '-')}
       isDisabled={isDisabled}
+      isRequired={isRequired}
       placeholder={placeholder}
     />
   );

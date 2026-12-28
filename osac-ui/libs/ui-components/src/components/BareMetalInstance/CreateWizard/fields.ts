@@ -102,6 +102,8 @@ export const getBareMetalInstanceInitialValues = (
     return values;
   }
 
+  const sshKey = getFieldFromCatalogItemPolicy(catalogItem.fields?.sshKey, undefined);
+  const userData = getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource);
   return {
     ...values,
     catalogItemReference: {
@@ -110,13 +112,10 @@ export const getBareMetalInstanceInitialValues = (
     },
     spec: {
       ...values.spec,
-      sshKey: (() => {
-        const field = getFieldFromCatalogItemPolicy<{ name: string }>(catalogItem.fields?.sshKey, {
-          name: '',
-        });
-        return provisioningFieldValue(field.value.name ?? '', field.locked);
-      })(),
-      userData: getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource),
+      sshKey: sshKey.locked
+        ? provisioningFieldValue(sshKey.value?.name ?? '', true)
+        : values.spec.sshKey,
+      userData: userData.locked ? userData : values.spec.userData,
       instanceType: provisioningFieldValue(
         instanceTypeSelectValueFromCatalog(catalogItem),
         catalogFieldPolicyLocked(catalogItem.fields?.instanceType),

@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next';
 import * as yup from 'yup';
 
+import type { UserDataSource } from '@osac/types';
 import { buildNetworkAttachmentSchemas } from '@osac/ui-components/validation/network-attachment';
 import { resourceNameSchema } from '@osac/ui-components/validation/resource-name';
 import { userDataSchema } from '@osac/ui-components/validation/user-data';
@@ -22,11 +23,10 @@ const lockedField = (valueSchema: yup.AnySchema) =>
     locked: yup.boolean(),
   });
 
-const hasAuthentication = (spec: BareMetalInstanceWizardValues['spec'] | undefined): boolean => {
-  const userData = spec?.userData?.value;
-  const selectedUserData = userData?.source === 'secret' ? userData.secret : userData?.inline;
-  return Boolean(spec?.sshKey?.value || selectedUserData);
-};
+interface CatalogAccessDefaults {
+  catalogUserData?: UserDataSource;
+  catalogSshKey?: string;
+}
 
 const buildBareMetalInstanceFieldDefinitions = (t: TFunction) => {
   return {
@@ -49,6 +49,7 @@ const buildBareMetalInstanceFieldDefinitions = (t: TFunction) => {
 export const buildBareMetalInstanceStepSchema = (
   stepId: BareMetalWizardStepId,
   t: TFunction,
+  { catalogUserData, catalogSshKey }: CatalogAccessDefaults = {},
 ): yup.AnyObjectSchema | undefined => {
   const fields = buildBareMetalInstanceFieldDefinitions(t);
 
@@ -112,20 +113,33 @@ export const buildBareMetalInstanceStepSchema = (
       const authenticationMessage = t('Provide either an SSH public key or user data.');
       return yup.object({
         spec: yup.lazy((spec: BareMetalInstanceWizardValues['spec'] | undefined) => {
-          const authenticationValid = hasAuthentication(spec);
+          const userData = spec?.userData?.value;
+          const noUserData = userData?.source === 'none';
+          const selectedUserData =
+            userData?.source === 'secret' ? userData.secret : userData?.inline;
+          const hasUserData =
+            !noUserData && Boolean(selectedUserData?.trim() || catalogUserData?.source.value);
+          const authenticationValid = Boolean(
+            spec?.sshKey?.value?.trim() || catalogSshKey || hasUserData,
+          );
+          const sshKeyMessage = noUserData
+            ? t('An SSH public key is required when you select No user data.')
+            : authenticationMessage;
           return yup.object({
             sshKey: lockedField(
-              yup
-                .string()
-                .test('authentication-method', authenticationMessage, () => authenticationValid),
+              yup.string().test('authentication-method', sshKeyMessage, () => authenticationValid),
             ),
             userData: lockedField(
               yup.object({
                 source: yup
                   .string()
-                  .oneOf(['inline', 'secret'])
+                  .oneOf(['inline', 'secret', 'none'])
                   .required()
-                  .test('authentication-method', authenticationMessage, () => authenticationValid),
+                  .test(
+                    'authentication-method',
+                    authenticationMessage,
+                    () => noUserData || authenticationValid,
+                  ),
                 inline: yup.string().when('source', {
                   is: 'inline',
                   then: () => userDataSchema(t, spec?.guestOsFamily),

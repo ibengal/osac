@@ -8,18 +8,35 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
+import type { UserDataSource } from '@osac/types';
+
 import type { BareMetalInstanceWizardValues } from './fields';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
 
-export const BareMetalReviewStep = () => {
+interface BareMetalReviewStepProps {
+  catalogUserData?: UserDataSource;
+  catalogSshKey?: string;
+}
+
+export const BareMetalReviewStep = ({
+  catalogUserData,
+  catalogSshKey,
+}: BareMetalReviewStepProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<BareMetalInstanceWizardValues>();
-  const userData = values.spec.userData.value;
-  const isSecretSource = userData.source === 'secret';
-  const selectedUserData = isSecretSource ? userData.secret : userData.inline;
-  const userDataReview = selectedUserData.trim() ? t('Configured') : displayValue();
+  const { locked, value: userData } = values.spec.userData;
+  const selectedUserData = userData.source === 'secret' ? userData.secret : userData.inline;
+  const userDataReview = (() => {
+    if (userData.source === 'none' || (locked && !catalogUserData?.source.case)) {
+      return t('No user data');
+    }
+    if (selectedUserData.trim()) {
+      return t('Configured');
+    }
+    return catalogUserData ? t('Catalog default') : displayValue();
+  })();
 
   const networkAttachment = values.spec.networkAttachment.value;
   const isCustomNetwork = !networkAttachment.useDefaultNetwork;
@@ -54,7 +71,7 @@ export const BareMetalReviewStep = () => {
           <DescriptionListGroup>
             <DescriptionListTerm>{t('SSH public key')}</DescriptionListTerm>
             <DescriptionListDescription>
-              {displayValue(values.spec.sshKey.value)}
+              {displayValue(values.spec.sshKey.value || catalogSshKey)}
             </DescriptionListDescription>
           </DescriptionListGroup>
           <DescriptionListGroup>

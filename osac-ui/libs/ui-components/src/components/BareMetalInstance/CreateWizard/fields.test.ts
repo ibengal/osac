@@ -11,7 +11,7 @@ describe('getBareMetalInstanceInitialValues', () => {
     expect(getBareMetalInstanceInitialValues().spec.guestOsFamily).toBeUndefined();
   });
 
-  it('loads an editable user data source default', () => {
+  it('leaves the override blank when the catalog has an editable Secret default', () => {
     const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
       id: 'catalog-bm-1',
       fields: {
@@ -31,7 +31,7 @@ describe('getBareMetalInstanceInitialValues', () => {
     const values = getBareMetalInstanceInitialValues(catalogItem);
 
     expect(values.spec.userData).toEqual({
-      value: { source: 'secret', inline: '', secret: 'catalog-user-data' },
+      value: { source: 'inline', inline: '', secret: '' },
       locked: false,
     });
   });
@@ -97,7 +97,7 @@ describe('getBareMetalInstanceInitialValues', () => {
     });
   });
 
-  it('loads an editable catalog user-data default into the wizard', () => {
+  it('leaves the override blank when the catalog has an editable inline default', () => {
     const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
       id: 'catalog-bm-1',
       fields: {
@@ -117,7 +117,7 @@ describe('getBareMetalInstanceInitialValues', () => {
     const values = getBareMetalInstanceInitialValues(catalogItem);
 
     expect(values.spec.userData).toEqual({
-      value: { source: 'inline', inline: '#cloud-config\nruncmd: []', secret: '' },
+      value: { source: 'inline', inline: '', secret: '' },
       locked: false,
     });
   });

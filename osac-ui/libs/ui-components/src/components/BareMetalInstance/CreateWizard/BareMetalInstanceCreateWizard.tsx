@@ -7,6 +7,8 @@ import {
   BareMetalInstanceCatalogItem,
   BareMetalInstanceCatalogItems,
   BareMetalInstances,
+  type SecretReference,
+  type UserDataSource,
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { FieldValidationProvider } from '@osac/ui-components/components/Form/FieldValidationContext';
@@ -24,6 +26,7 @@ import type { BareMetalInstanceWizardValues } from './fields';
 import { getBareMetalInstanceInitialValues } from './fields';
 import { buildBareMetalInstanceCreatePayload } from './payload';
 import { type BareMetalWizardStepId, buildBareMetalInstanceStepSchema } from './schemas';
+import { catalogFieldPolicyValue } from '../../catalog/catalogFieldPolicyDisplay';
 
 interface Props {
   /** Catalog item snapshot for a catalog-origin launch; omit for list-origin creation. */
@@ -36,6 +39,10 @@ const BareMetalInstanceCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const navigate = useNavigate();
   const provision = useCreateResource(BareMetalInstances);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState(catalogItem);
+  const catalogFields = selectedCatalogItem?.fields;
+  const catalogUserData = catalogFieldPolicyValue<UserDataSource>(catalogFields?.userDataSource);
+  const catalogSshKeyReference = catalogFieldPolicyValue<SecretReference>(catalogFields?.sshKey);
+  const catalogSshKey = catalogSshKeyReference?.name || catalogSshKeyReference?.id;
   const includeCatalogStep = !catalogItem;
   const [activeStep, setActiveStep] = useState<BareMetalWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
@@ -78,7 +85,10 @@ const BareMetalInstanceCreateWizard = ({ catalogItem, onClosed }: Props) => {
     () => getBareMetalInstanceInitialValues(selectedCatalogItem),
     [selectedCatalogItem],
   );
-  const schema = useMemo(() => buildBareMetalInstanceStepSchema(activeStep, t), [activeStep, t]);
+  const schema = useMemo(
+    () => buildBareMetalInstanceStepSchema(activeStep, t, { catalogUserData, catalogSshKey }),
+    [activeStep, t, catalogUserData, catalogSshKey],
+  );
   const stepHasErrors = useCallback(
     (_stepId: string, errors: Record<string, unknown>) => {
       return Boolean(schema && Object.keys(errors).length > 0);
@@ -124,8 +134,18 @@ const BareMetalInstanceCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 {activeStep === 'general' && <BareMetalGeneralStep />}
                 {activeStep === 'configuration' && <BareMetalConfigurationStep />}
                 {activeStep === 'networking' && <BareMetalNetworkingStep />}
-                {activeStep === 'access' && <BareMetalAccessStep />}
-                {activeStep === 'review' && <BareMetalReviewStep />}
+                {activeStep === 'access' && (
+                  <BareMetalAccessStep
+                    catalogUserData={catalogUserData}
+                    catalogSshKey={catalogSshKey}
+                  />
+                )}
+                {activeStep === 'review' && (
+                  <BareMetalReviewStep
+                    catalogUserData={catalogUserData}
+                    catalogSshKey={catalogSshKey}
+                  />
+                )}
               </WizardStep>
             ))}
           </Wizard>

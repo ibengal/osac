@@ -3,14 +3,35 @@ import { screen } from '@testing-library/react';
 import { Formik } from 'formik';
 import { describe, expect, it } from 'vitest';
 
-import { SecretSchema, SecretType } from '@osac/types';
+import { BareMetalInstanceCatalogItemSchema, SecretSchema, SecretType } from '@osac/types';
 
 import BareMetalAccessStep from './BareMetalAccessStep';
-import { createEmptyBareMetalInstanceValues } from './fields';
+import { createEmptyBareMetalInstanceValues, getBareMetalInstanceInitialValues } from './fields';
 import { renderWithProviders } from '../../../test-utils/TestProviders';
 import { provisioningFieldValue } from '../../ProvisioningWizard/fields/provisioningFieldValue';
 
 describe('BareMetalAccessStep', () => {
+  it('shows a locked empty catalog policy without any editable user data choices', () => {
+    const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
+      fields: { userDataSource: { behavior: { case: 'locked', value: {} } } },
+    });
+    const policy = catalogItem.fields?.userDataSource?.behavior;
+    renderWithProviders(
+      <Formik
+        initialValues={getBareMetalInstanceInitialValues(catalogItem)}
+        onSubmit={() => undefined}
+      >
+        <BareMetalAccessStep
+          catalogUserData={policy?.case === 'locked' ? policy.value : undefined}
+        />
+      </Formik>,
+    );
+
+    expect(screen.getByText('Locked by catalog')).toBeInTheDocument();
+    expect(screen.getByText('No user data')).toBeInTheDocument();
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+  });
+
   it('lets the user switch between inline user data and a USER_DATA Secret', async () => {
     const values = createEmptyBareMetalInstanceValues();
     values.spec.userData = provisioningFieldValue({

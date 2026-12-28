@@ -75,6 +75,18 @@ describe('Bare Metal access authentication validation', () => {
 
     await expect(validateAccess(values)).resolves.toEqual(authenticationErrors);
   });
+
+  it('requires an SSH key when opting out even if a previously entered override remains in the form', async () => {
+    const values = valuesWithAuth('', '#cloud-config');
+    values.spec.userData.value.source = 'none';
+
+    await expect(validateAccess(values)).resolves.toEqual([
+      {
+        path: 'spec.sshKey.value',
+        message: 'An SSH public key is required when you select No user data.',
+      },
+    ]);
+  });
 });
 
 describe('Bare Metal configuration validation', () => {

@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,8 +8,13 @@ import {
   BareMetalInstanceCatalogItemSchema,
   BareMetalInstanceRunStrategy,
   BareMetalInstanceTypeSchema,
+  type BareMetalInstancesCreateRequest,
+  BareMetalInstancesCreateRequestSchema,
+  BareMetalInstancesCreateResponseSchema,
   DiskImageLifecycle,
   DiskImageSchema,
+  SecretSchema,
+  SecretType,
 } from '@osac/types';
 
 import BareMetalInstanceCreateWizard from './BareMetalInstanceCreateWizard';
@@ -128,9 +133,7 @@ const selectCatalogItemAndFillName = async (
   await user.type(await screen.findByRole('textbox', { name: 'Name' }), name);
 };
 
-const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard>['user']) => {
-  // Configuration, Networking, and Access have valid catalog defaults, so
-  // Next can be clicked without further input (4 steps: to Review).
+const advanceToAccessStep = async (user: ReturnType<typeof renderWizard>['user']) => {
   await user.click(await screen.findByRole('button', { name: 'Next' }));
   await waitFor(() => {
     expect(screen.getByLabelText(/^Instance type/)).toBeInTheDocument();
@@ -142,9 +145,12 @@ const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard
     },
     { timeout: 5000 },
   );
-  for (let step = 0; step < 2; step += 1) {
-    await user.click(await screen.findByRole('button', { name: 'Next' }));
-  }
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
+};
+
+const advanceThroughRemainingSteps = async (user: ReturnType<typeof renderWizard>['user']) => {
+  await advanceToAccessStep(user);
+  await user.click(await screen.findByRole('button', { name: 'Next' }));
   await waitFor(() => {
     expect(screen.getByRole('button', { name: 'Create' })).toBeInTheDocument();
   });
@@ -203,12 +209,105 @@ describe('BareMetalInstanceCreateWizard', () => {
     // re-sent by the client.
     expect(request.object?.spec).not.toHaveProperty('instanceType');
     expect(request.object?.spec).not.toHaveProperty('diskImage');
-    expect(request.object?.spec).not.toHaveProperty('userData');
+    expect(request.object?.spec).not.toHaveProperty('userDataSource');
     expect(request.object?.spec).not.toHaveProperty('runStrategy');
 
     await waitFor(() => {
       expect(mockNavigate).toHaveBeenCalledWith('/bare-metal/bm-new-1');
     });
+  });
+
+  it.each([
+    { action: 'inherits the default', optOut: false, catalogKey: false },
+    { action: 'opts out with a selected key', optOut: true, catalogKey: false },
+    { action: 'opts out with a catalog key', optOut: true, catalogKey: true },
+  ])('$action when the catalog has editable user data', async ({ optOut, catalogKey }) => {
+    const catalogItem = create(BareMetalInstanceCatalogItemSchema, {
+      id: bareMetalCatalogItem.id,
+      metadata: bareMetalCatalogItem.metadata,
+      fields: {
+        instanceType: bareMetalCatalogItem.fields?.instanceType,
+        diskImage: bareMetalCatalogItem.fields?.diskImage,
+        userDataSource: {
+          behavior: {
+            case: 'editable',
+            value: { defaultValue: { source: { case: 'inline', value: '#cloud-config' } } },
+          },
+        },
+        sshKey: catalogKey
+          ? {
+              behavior: {
+                case: 'editable',
+                value: { defaultValue: { id: 'catalog-key-id', name: 'catalog-key' } },
+              },
+            }
+          : undefined,
+      },
+    });
+    const onBareMetalInstanceCreate = vi.fn((request: BareMetalInstancesCreateRequest) =>
+      create(BareMetalInstancesCreateResponseSchema, {
+        object: { id: 'bm-new-1', metadata: request.object?.metadata },
+      }),
+    );
+    const { user } = renderWithProviders(
+      <BareMetalInstanceCreateWizard catalogItem={catalogItem} onClosed={vi.fn()} />,
+      {
+        apiFixtures: {
+          ...bareMetalArchitectureFixtures,
+          secrets: [
+            create(SecretSchema, {
+              id: 'wizard-key-id',
+              metadata: { name: 'wizard-key' },
+              type: SecretType.SSH_PUBLIC_KEY,
+            }),
+          ],
+        },
+        transportOverrides: { onBareMetalInstanceCreate },
+      },
+    );
+
+    await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-bmi');
+    await advanceToAccessStep(user);
+    expect(
+      screen.getByText('Leave user data blank to use the catalog default.'),
+    ).toBeInTheDocument();
+    if (optOut) {
+      await user.click(screen.getByRole('radio', { name: 'No user data' }));
+      expect(screen.queryByRole('textbox', { name: 'File upload' })).not.toBeInTheDocument();
+
+      if (!catalogKey) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+        expect(
+          await screen.findByText('An SSH public key is required when you select No user data.'),
+        ).toBeInTheDocument();
+        expect(onBareMetalInstanceCreate).not.toHaveBeenCalled();
+        const keyPicker = screen.getByLabelText(/^SSH public key/);
+        await waitFor(() => expect(keyPicker).toBeEnabled());
+        await user.click(keyPicker);
+        await user.click(screen.getByRole('option', { name: 'wizard-key' }));
+      }
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(
+      await screen.findByText(optOut ? 'No user data' : 'Catalog default'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(onBareMetalInstanceCreate).toHaveBeenCalledTimes(1));
+    const [request] = onBareMetalInstanceCreate.mock.calls[0];
+    const json = toJson(BareMetalInstancesCreateRequestSchema, request, {
+      useProtoFieldName: true,
+    });
+    if (optOut) {
+      expect(json).toHaveProperty('object.spec.user_data_source', {});
+    } else {
+      expect(json).not.toHaveProperty('object.spec.user_data_source');
+    }
+    if (optOut && !catalogKey) {
+      expect(json).toHaveProperty('object.spec.ssh_key.name', 'wizard-key');
+    } else {
+      expect(json).not.toHaveProperty('object.spec.ssh_key');
+    }
   });
 
   it('shows a submission error on the review step without navigating away', async () => {

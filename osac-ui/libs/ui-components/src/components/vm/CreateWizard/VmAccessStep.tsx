@@ -22,7 +22,6 @@ import OsacForm from '../../Form/OsacForm';
 import SshPublicKeySecretField from '../../Form/SshPublicKeySecretField';
 import UserDataField from '../../Form/UserDataField';
 import ProvisioningField from '../../ProvisioningWizard/fields/ProvisioningField';
-import UserDataDetailValue from '../../UserData/UserDataDetailValue';
 
 interface VmAccessStepProps {
   catalogUserData?: UserDataSource;
@@ -41,10 +40,6 @@ const VmAccessStep = ({ catalogUserData }: VmAccessStepProps) => {
   const headerDescription = isLinux
     ? t('Configure access and the first-boot initialization for this virtual machine.')
     : t('Configure first-boot customization for this Windows virtual machine.');
-  const {
-    locked,
-    value: { source },
-  } = values.spec.userData;
 
   return (
     <Stack hasGutter>
@@ -89,34 +84,17 @@ const VmAccessStep = ({ catalogUserData }: VmAccessStepProps) => {
             )}
           </Flex>
           <div>{userDataDescription}</div>
-          {locked ? (
-            <Stack hasGutter>
-              <StackItem>
-                <Label>{t('Locked by catalog')}</Label>
-              </StackItem>
-              <StackItem>
-                <UserDataDetailValue userData={catalogUserData} emptyValue={t('No user data')} />
-              </StackItem>
-            </Stack>
-          ) : (
-            <>
-              <UserDataField
-                label=""
-                inlinePlaceholder={
-                  isLinux ? t('Add cloud-init configuration') : t('Paste Unattend.xml content')
-                }
-                name={`${VM_USER_DATA_FORM_PATH}.value`}
-                projectName={values.metadata.project}
-                secretType={isLinux ? SecretType.USER_DATA : SecretType.WINDOWS_USER_DATA}
-                allowNoUserData
-              />
-              {catalogUserData?.source.case && source !== 'none' && (
-                <Content component="p">
-                  {t('Leave user data blank to use the catalog default.')}
-                </Content>
-              )}
-            </>
-          )}
+          <UserDataField
+            label=""
+            inlinePlaceholder={
+              isLinux ? t('Add cloud-init configuration') : t('Paste Unattend.xml content')
+            }
+            name={`${VM_USER_DATA_FORM_PATH}.value`}
+            projectName={values.metadata.project}
+            secretType={isLinux ? SecretType.USER_DATA : SecretType.WINDOWS_USER_DATA}
+            isLocked={values.spec.userData.locked}
+            catalogUserData={catalogUserData}
+          />
         </OsacForm>
       </StackItem>
     </Stack>
