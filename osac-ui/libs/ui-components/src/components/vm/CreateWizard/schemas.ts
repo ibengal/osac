@@ -144,7 +144,7 @@ export const buildComputeInstanceStepSchema = (
             sshKey: lockedField(yup.string()),
             userData: lockedField(
               yup.object({
-                source: yup.string().oneOf(['inline', 'secret']).required(),
+                source: yup.string().oneOf(['inline', 'secret', 'none']).required(),
                 inline: yup.string().when('source', {
                   is: 'inline',
                   then: () => userDataSchema(t, spec?.guestOsFamily),

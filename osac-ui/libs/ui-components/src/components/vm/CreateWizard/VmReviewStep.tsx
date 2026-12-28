@@ -12,7 +12,7 @@ import {
 } from '@patternfly/react-core';
 import { useFormikContext } from 'formik';
 
-import { Projects } from '@osac/types';
+import { Projects, type UserDataSource } from '@osac/types';
 import { useListResource } from '@osac/ui-components/api/use-resource';
 import {
   fullProjectPathToQueryFilter,
@@ -26,7 +26,11 @@ import { displayValue } from '../../../utils/detailFormatters';
 import { NetworkAttachmentReviewFields } from '../../ProvisioningWizard/NetworkAttachmentReviewFields';
 import { getVmStorageRows } from '../../ProvisioningWizard/storageRows';
 
-export const VmReviewStep = () => {
+interface VmReviewStepProps {
+  catalogUserData?: UserDataSource;
+}
+
+export const VmReviewStep = ({ catalogUserData }: VmReviewStepProps) => {
   const { t } = useTranslation();
   const { values } = useFormikContext<ComputeInstanceWizardValues>();
 
@@ -63,11 +67,19 @@ export const VmReviewStep = () => {
     secret: userDataSecret,
   } = values.spec.userData.value;
   const userDataReview = (() => {
-    if (userDataSource === 'secret') {
-      const name = userDataSecret.trim();
-      return name ? name : t('Not configured');
+    if (
+      userDataSource === 'none' ||
+      (values.spec.userData.locked && !catalogUserData?.source.case)
+    ) {
+      return t('No user data');
     }
-    return userDataInline.trim() ? t('Provided (hidden)') : t('Not configured');
+    if (userDataSource === 'secret' && userDataSecret.trim()) {
+      return userDataSecret.trim();
+    }
+    if (userDataSource === 'inline' && userDataInline.trim()) {
+      return t('Provided (hidden)');
+    }
+    return catalogUserData ? t('Catalog default') : t('Not configured');
   })();
 
   return (

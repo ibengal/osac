@@ -7,6 +7,7 @@ import {
   ComputeInstanceCatalogItem,
   ComputeInstanceCatalogItems,
   ComputeInstances,
+  type UserDataSource,
 } from '@osac/types';
 import { useCreateResource } from '@osac/ui-components/api/use-resource';
 import { FieldValidationProvider } from '@osac/ui-components/components/Form/FieldValidationContext';
@@ -25,6 +26,7 @@ import VmGeneralStep from './VmGeneralStep';
 import { VmNetworkingStep } from './VmNetworkingStep';
 import { VmReviewStep } from './VmReviewStep';
 import { VmStorageStep } from './VmStorageStep';
+import { catalogFieldPolicyValue } from '../../catalog/catalogFieldPolicyDisplay';
 
 interface Props {
   /** Catalog item snapshot for a catalog-origin launch; omit for list-origin creation. */
@@ -37,6 +39,9 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
   const navigate = useNavigate();
   const provision = useCreateResource(ComputeInstances);
   const [selectedCatalogItem, setSelectedCatalogItem] = useState(catalogItem);
+  const catalogUserData = catalogFieldPolicyValue<UserDataSource>(
+    selectedCatalogItem?.fields?.userDataSource,
+  );
   const includeCatalogStep = !catalogItem;
   const [activeStep, setActiveStep] = useState<VmWizardStepId>(
     includeCatalogStep ? 'catalog' : 'general',
@@ -129,8 +134,8 @@ const VmCreateWizard = ({ catalogItem, onClosed }: Props) => {
                 {step === 'configuration' && <VmConfigurationStep />}
                 {step === 'storage' && <VmStorageStep />}
                 {step === 'networking' && <VmNetworkingStep />}
-                {step === 'access' && <VmAccessStep />}
-                {step === 'review' && <VmReviewStep />}
+                {step === 'access' && <VmAccessStep catalogUserData={catalogUserData} />}
+                {step === 'review' && <VmReviewStep catalogUserData={catalogUserData} />}
               </WizardStep>
             ))}
           </Wizard>

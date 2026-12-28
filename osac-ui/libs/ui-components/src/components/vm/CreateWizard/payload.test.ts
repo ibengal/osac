@@ -216,7 +216,7 @@ describe('getComputeInstanceInitialValues — user data source', () => {
     });
   });
 
-  it('loads an editable inline default while allowing replacement', () => {
+  it('leaves the inline override blank when the catalog has an editable inline default', () => {
     const catalogItem = create(ComputeInstanceCatalogItemSchema, {
       id: 'catalog-rhel-9',
       fields: {
@@ -236,12 +236,12 @@ describe('getComputeInstanceInitialValues — user data source', () => {
     const values = getComputeInstanceInitialValues(catalogItem);
 
     expect(values.spec.userData).toEqual({
-      value: { source: 'inline', inline: '#cloud-config\nusers: []', secret: '' },
+      value: { source: 'inline', inline: '', secret: '' },
       locked: false,
     });
   });
 
-  it('loads an editable Secret default while allowing replacement', () => {
+  it('leaves the override blank when the catalog has an editable Secret default', () => {
     const catalogItem = create(ComputeInstanceCatalogItemSchema, {
       id: 'catalog-rhel-9',
       fields: {
@@ -261,7 +261,7 @@ describe('getComputeInstanceInitialValues — user data source', () => {
     const values = getComputeInstanceInitialValues(catalogItem);
 
     expect(values.spec.userData).toEqual({
-      value: { source: 'secret', inline: '', secret: 'catalog-user-data' },
+      value: { source: 'inline', inline: '', secret: '' },
       locked: false,
     });
   });
@@ -513,31 +513,6 @@ describe('getComputeInstanceInitialValues — disk image', () => {
 
     expect(values.spec.diskImage).toEqual({
       value: { id: 'disk-image-fedora', name: 'fedora' },
-      locked: false,
-    });
-  });
-});
-
-describe('getComputeInstanceInitialValues — user data', () => {
-  it('loads an editable catalog user-data default into the wizard', () => {
-    const values = getComputeInstanceInitialValues({
-      ...vmCatalogItem,
-      fields: {
-        userDataSource: {
-          behavior: {
-            case: 'editable',
-            value: {
-              defaultValue: {
-                source: { case: 'inline', value: '#cloud-config\nruncmd: []' },
-              },
-            },
-          },
-        },
-      },
-    } as ComputeInstanceCatalogItem);
-
-    expect(values.spec.userData).toEqual({
-      value: { source: 'inline', inline: '#cloud-config\nruncmd: []', secret: '' },
       locked: false,
     });
   });

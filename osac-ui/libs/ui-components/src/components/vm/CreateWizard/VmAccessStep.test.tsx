@@ -87,6 +87,16 @@ const picker = () => {
   return element;
 };
 
+it('shows locked empty user data without any source choices', () => {
+  const values = accessValues();
+  values.spec.userData = { locked: true, value: { source: 'inline', inline: '', secret: '' } };
+  renderAccess(values);
+
+  expect(screen.getByText('Locked by catalog')).toBeInTheDocument();
+  expect(screen.getByText('No user data')).toBeInTheDocument();
+  expect(screen.queryAllByRole('radio')).toHaveLength(0);
+});
+
 describe('VM access user-data secrets', () => {
   it.each([
     [GuestOSFamily.GUEST_OS_FAMILY_WINDOWS, 'Sysprep', 'windows-init', 'linux-init'],

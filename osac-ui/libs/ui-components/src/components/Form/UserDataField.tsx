@@ -22,6 +22,7 @@ import { FileUploadField } from './FileUploadField';
 import { FormFieldHelper } from './FormFieldHelper';
 import SecretSelectionField from './SecretSelectionField';
 import { useTranslation } from '../../hooks/useTranslation';
+import type { UserDataSourceKind } from '../ProvisioningWizard/fields/provisioningFieldValue';
 
 interface UserDataFieldProps {
   name: string;
@@ -32,10 +33,11 @@ interface UserDataFieldProps {
   label?: string;
   inlinePlaceholder?: string;
   secretType?: SecretType.USER_DATA | SecretType.WINDOWS_USER_DATA;
+  allowNoUserData?: boolean;
 }
 
 interface UserDataSourceOption {
-  value: 'inline' | 'secret';
+  value: UserDataSourceKind;
   title: string;
   description: string;
 }
@@ -49,14 +51,15 @@ const UserDataField = ({
   label,
   inlinePlaceholder,
   secretType = SecretType.USER_DATA,
+  allowNoUserData = false,
 }: UserDataFieldProps) => {
   const { t } = useTranslation();
   const sourceName = `${name}.source`;
   const secretRefName = `${name}.secret`;
   const inlineName = `${name}.inline`;
-  const [{ value }, sourceMeta, sourceHelpers] = useField<'secret' | 'inline'>(sourceName);
+  const [{ value }, sourceMeta, sourceHelpers] = useField<UserDataSourceKind>(sourceName);
   const showValidationErrors = useShowFieldValidationErrors();
-  const currentSource = value === 'secret' ? 'secret' : 'inline';
+  const currentSource = value ?? 'inline';
   const sourceError = getVisibleFieldError(sourceMeta, showValidationErrors);
   const options: UserDataSourceOption[] = [
     {
@@ -73,6 +76,13 @@ const UserDataField = ({
           : t('Use a USER_DATA secret from this project'),
     },
   ];
+  if (allowNoUserData && !isDisabled) {
+    options.push({
+      value: 'none',
+      title: t('No user data'),
+      description: t('Skip user data for this instance, including any catalog default'),
+    });
+  }
 
   const selectSource = (value: UserDataSourceOption['value']) => {
     void sourceHelpers.setValue(value);
@@ -146,7 +156,7 @@ const UserDataField = ({
         </Gallery>
         <FormFieldHelper error={sourceError} fieldId="user-data-source" />
       </FormGroup>
-      {currentSource === 'secret' ? (
+      {currentSource === 'secret' && (
         <SecretSelectionField
           // Discard previous-type options while the new Secret type loads.
           key={secretType}
@@ -162,7 +172,8 @@ const UserDataField = ({
           isDisabled={isDisabled}
           asFormGroup={false}
         />
-      ) : (
+      )}
+      {currentSource === 'inline' && (
         <FileUploadField
           name={inlineName}
           fieldId="inline-user-data"

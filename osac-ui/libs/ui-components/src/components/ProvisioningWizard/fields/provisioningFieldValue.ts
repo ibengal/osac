@@ -41,7 +41,7 @@ export const getFieldFromCatalogItemPolicy = <V>(
   return provisioningFieldValue(defaultValue, false);
 };
 
-export type UserDataSourceKind = 'inline' | 'secret';
+export type UserDataSourceKind = 'inline' | 'secret' | 'none';
 
 export interface UserDataSourceFormValue {
   source: UserDataSourceKind;
@@ -71,7 +71,7 @@ export const getUserDataSourceFieldsFromPolicy = (
   );
 };
 
-/** Serializes the selected user-data source unless it is locked or empty. */
+/** Leaves locked or blank inputs to the catalog; an explicit opt-out is an empty message. */
 export const getUserDataSourcePayload = (
   fields: UserDataSourceFormField,
 ): MessageInitShape<typeof UserDataSourceSchema> | undefined => {
@@ -80,6 +80,10 @@ export const getUserDataSourcePayload = (
   }
 
   const { source, inline, secret } = fields.value;
+  if (source === 'none') {
+    return {};
+  }
+
   const value = (source === 'secret' ? secret : inline).trim();
   if (!value) {
     return undefined;

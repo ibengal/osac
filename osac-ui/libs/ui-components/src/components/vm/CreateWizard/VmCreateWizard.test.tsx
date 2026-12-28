@@ -1,4 +1,4 @@
-import { create } from '@bufbuild/protobuf';
+import { create, toJson } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +7,7 @@ import {
   ComputeInstanceCatalogItemSchema,
   ComputeInstanceRunStrategy,
   type ComputeInstancesCreateRequest,
+  ComputeInstancesCreateRequestSchema,
   ComputeInstancesCreateResponseSchema,
   DiskImageSchema,
   GuestOSFamily,
@@ -208,6 +209,103 @@ describe('VmCreateWizard', () => {
     ).toMatchObject({ case: 'secret', value: { name: 'windows-init' } });
     await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/vms/windows-vm'));
   });
+
+  it.each([
+    { optOut: true, review: 'No user data' },
+    { optOut: false, review: 'Catalog default' },
+  ])(
+    'submits $review correctly when the catalog defaults to Linux user data',
+    async ({ optOut, review }) => {
+      const diskImages = [
+        create(DiskImageSchema, {
+          id: DISK_IMAGE_ID,
+          metadata: { name: 'rhel-9' },
+          spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_LINUX },
+        }),
+        create(DiskImageSchema, {
+          id: 'disk-image-windows',
+          metadata: { name: 'windows' },
+          spec: { guestOsFamily: GuestOSFamily.GUEST_OS_FAMILY_WINDOWS },
+        }),
+      ];
+      const catalogItem = create(ComputeInstanceCatalogItemSchema, {
+        id: vmCatalogItem.id,
+        metadata: vmCatalogItem.metadata,
+        fields: {
+          instanceType: vmCatalogItem.fields?.instanceType,
+          bootDisk: vmCatalogItem.fields?.bootDisk,
+          diskImage: {
+            behavior: {
+              case: 'editable',
+              value: { defaultValue: { id: DISK_IMAGE_ID, name: 'rhel-9' } },
+            },
+          },
+          userDataSource: {
+            behavior: {
+              case: 'editable',
+              value: {
+                defaultValue: { source: { case: 'secret', value: { name: 'linux-init' } } },
+              },
+            },
+          },
+        },
+      });
+      const onComputeInstanceCreate = vi.fn((request: ComputeInstancesCreateRequest) =>
+        create(ComputeInstancesCreateResponseSchema, {
+          object: { id: 'new-vm', metadata: request.object?.metadata },
+        }),
+      );
+      const { user } = renderWithProviders(
+        <VmCreateWizard catalogItem={catalogItem} onClosed={vi.fn()} />,
+        {
+          apiFixtures: { diskImages },
+          transportOverrides: { onComputeInstanceCreate },
+        },
+      );
+
+      await user.type(await screen.findByRole('textbox', { name: 'Name' }), 'my-vm');
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByRole('radio', { name: 'Linux' });
+      if (optOut) {
+        await user.click(screen.getByRole('radio', { name: 'Microsoft Windows' }));
+        const diskImagePicker = screen.getByRole('button', { name: /^Select the image reference/ });
+        await waitFor(() => expect(diskImagePicker).toBeEnabled());
+        await user.click(diskImagePicker);
+        await user.click(screen.getByRole('option', { name: 'windows' }));
+      }
+      for (let step = 0; step < 3; step += 1) {
+        await user.click(screen.getByRole('button', { name: 'Next' }));
+      }
+
+      expect(
+        screen.getByText('Leave user data blank to use the catalog default.'),
+      ).toBeInTheDocument();
+      if (optOut) {
+        expect(screen.getByRole('heading', { name: 'Sysprep' })).toBeInTheDocument();
+        await user.click(screen.getByRole('radio', { name: 'No user data' }));
+        expect(screen.queryByPlaceholderText('Paste Unattend.xml content')).not.toBeInTheDocument();
+        expect(
+          screen.queryByRole('button', { name: 'Select a user data secret' }),
+        ).not.toBeInTheDocument();
+      }
+
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      expect(await screen.findByText(review)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+      await waitFor(() => expect(onComputeInstanceCreate).toHaveBeenCalledTimes(1));
+      const [request] = onComputeInstanceCreate.mock.calls[0];
+      const json = toJson(ComputeInstancesCreateRequestSchema, request, {
+        useProtoFieldName: true,
+      });
+      if (optOut) {
+        expect(json).toHaveProperty('object.spec.disk_image.id', 'disk-image-windows');
+        expect(json).toHaveProperty('object.spec.user_data_source', {});
+      } else {
+        expect(json).not.toHaveProperty('object.spec.user_data_source');
+      }
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/vms/new-vm'));
+    },
+  );
 
   it('shows a submission error on the review step without navigating away', async () => {
     const { user } = renderWithProviders(<VmCreateWizard onClosed={vi.fn()} />, {

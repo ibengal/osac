@@ -96,6 +96,7 @@ export const getComputeInstanceInitialValues = (
   if (!catalogItem) {
     return values;
   }
+  const userData = getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource);
   return {
     ...values,
     catalogItemReference: {
@@ -104,7 +105,7 @@ export const getComputeInstanceInitialValues = (
     },
     spec: {
       ...values.spec,
-      userData: getUserDataSourceFieldsFromPolicy(catalogItem.fields?.userDataSource),
+      userData: userData.locked ? userData : values.spec.userData,
       sshKey: (() => {
         const field = getFieldFromCatalogItemPolicy<{ name: string }>(catalogItem.fields?.sshKey, {
           name: '',
